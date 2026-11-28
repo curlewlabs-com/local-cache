@@ -1,4 +1,5 @@
 #!/bin/sh
+# Shared on-disk cache format helpers for save, restore and GC.
 
 # Metadata names, read by the entry scripts that source this file
 # (cache-restore.sh / cache-save.sh / cache-gc.sh), so they look unused here.
@@ -16,8 +17,8 @@ ENTRY_KEY_NAME=".local-cache-key"
 # shellcheck disable=SC2034
 TARGETS_DIR_NAME="targets"
 
-# Marker file format version. cache-restore.sh writes MARKER_NAME in a restored
-# target as "${MARKER_VERSION}:<matched-key>"; it is read back both by
+# Restore marker format, independent of the action version. Restore writes
+# MARKER_NAME as "${MARKER_FORMAT}:<matched-key>"; it is read back both by
 # cache-restore.sh (is the target already current?) and by cache-gc.sh (does
 # this target still belong to the entry being evicted?) before either skips a
 # restore or reclaims a copy. <matched-key> is the value the action emits as
@@ -27,8 +28,10 @@ TARGETS_DIR_NAME="targets"
 # tree, so either may read what the other wrote). Referenced by literal in
 # .github/workflows/ci.yml marker tests - keep those literals in sync if you
 # bump this.
+MARKER_FORMAT="v2"
+# The GC script sources the same format under its original variable name.
 # shellcheck disable=SC2034
-MARKER_VERSION="v2"
+MARKER_VERSION="$MARKER_FORMAT"
 
 # Hex SHA-256 of the argument. sha256sum on Linux (GNU coreutils); shasum on
 # macOS / Perl. Derives fixed-length, filesystem-safe names from arbitrary

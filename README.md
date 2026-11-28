@@ -86,12 +86,10 @@ copied to the target path - cloned where the filesystem supports reflinks,
 (`.local-cache-restore`) in the target records which key was last restored:
 
 - **Marker matches the matched entry** -> restore is skipped entirely
-  (constant-time work). For prefix matches, "matched entry" is the resolved
-  cache key for newly saved entries, and the legacy directory name when
-  restoring an older pre-encoding entry.
+  (constant-time work). For prefix matches, the marker uses the resolved
+  entry's raw key.
 - **Marker missing or different key** -> target is cleaned and re-synced from
   cache
-- **No marker (v1 upgrade)** -> treated as stale, cleaned and re-synced
 
 **Two-phase restore:** The restore step runs in two phases. Phase 1 checks the
 marker under a per-_target_ lock - keyed by the restore path, not the cache
@@ -328,10 +326,10 @@ on its metadata file, not the directory, so reads never reorder this selection
 
 ## Outputs
 
-| Output              | Description                                                                                                                                                                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cache-hit`         | `true` if an exact key match was found                                                                                                                                                                                                            |
-| `cache-matched-key` | Key that was actually restored (empty on miss). For exact hits this is always the original raw key; for prefix hits it is the original raw key for newly saved entries, and the legacy directory name when restoring an older pre-encoding entry. |
+| Output              | Description                                                                    |
+| ------------------- | ------------------------------------------------------------------------------ |
+| `cache-hit`         | `true` if an exact key match was found                                         |
+| `cache-matched-key` | The raw key of the restored entry for exact and prefix matches (empty on miss) |
 
 ### Environment variables
 
@@ -354,37 +352,18 @@ These are a convenience for steps that cannot easily reference action outputs
 | `key`       | Yes      | Cache key                   |
 | `cache-dir` | Yes      | Must match the restore step |
 
-## Upgrading from v2
+## Cache entries from before v3
 
-Change `@v2` to `@v3` in your workflow files.
+Restore skips the old v1/v2 layout. An old entry as the only match produces a
+cache miss, then the install and save steps populate a fresh encoded entry.
 
-v3 features a collision-safe encoded on-disk cache layout. Existing exact-key
-entries from v2 and v1 remain fully readable, while newly saved entries use the
-safe encoded format. Your action workflows need no code changes other than
-bumping the tag; the underlying cache storage migration is transparent.
-
-## Upgrading from v1
-
-Change `@v1` to `@v3` in your workflow files. No other changes needed.
-
-On the first restore after upgrading, the target directory is cleaned and
-re-synced (since v1 left hard-linked files with no marker). After that,
-restores with the same key are skipped entirely.
-
-**Purge bloated v1 entries after upgrading.** v1 did not clean the target
-before restoring, so tools that install new versions alongside old ones (e.g.
-Flutter) caused the save step to capture every version ever installed. After
-upgrading, delete the old entries so the next save creates a clean one:
-
-```sh
-rm -rf /path/to/cache-dir/entries/* /path/to/cache-dir/entries/.tmp-*
-```
-
-The second glob sweeps any orphan staging directories left behind by crashed
-saves (see the Limitations section below). The default shell glob `*` does not
-match dotfiles, so both patterns are needed. This forces a one-time cache miss
-and re-download. Future entries will be clean because v2's restore starts from
-an empty target.
+GC skips entries without `.local-cache-key`. To reclaim space, pause jobs that
+share the cache and remove the old directories individually under
+`cache-dir/entries/`. Pre-v3 names are sanitized keys and lack that file.
+Current entries have a `k-` name followed by 64 lowercase hexadecimal digits
+and contain `.local-cache-key`. Verify an encoded-looking name before deleting
+it. If a confirmed old directory occupies the encoded name needed by save,
+remove that directory before retrying save.
 
 ## When not to use this
 
@@ -430,10 +409,9 @@ for meta in /path/to/cache-dir/entries/*/.local-cache-key; do
 done
 ```
 
-Tune the window to your disk budget and bump cadence. Entries written by an
-older version that predate the metadata file are skipped by the loop above;
-clear those with a one-time `rm -rf cache-dir/entries/*` after upgrading, which
-forces a clean re-download on next use. This manual loop reclaims _entries_
+Tune the window to your disk budget and bump cadence. See
+[Cache entries from before v3](#cache-entries-from-before-v3) for entries that
+predate the metadata file. This manual loop reclaims _entries_
 only - not the per-runner restore-target copies or their records in the
 parallel `targets/` tree; the [`gc` action](#the-gc-action) below reclaims
 both, under the save/restore locks.

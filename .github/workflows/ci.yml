@@ -83,6 +83,22 @@ jobs:
             || (echo "Expected path to not exist on cold-start miss" && exit 1)
           echo "Cold start restore: OK"
 
+      - name: Restore skips cache entries without stored keys
+        run: |
+          . lib/cache-common.sh
+          fixture=$(mktemp -d /tmp/pre-v3-cache.XXXXXX)
+          trap 'rm -rf -- "${fixture:?}"' EXIT
+          encoded=$(encode_key occupied-key)
+          mkdir -p "$fixture/entries/retired_key" "$fixture/entries/$encoded"
+          for key in retired/key unrelated occupied-key; do
+            GITHUB_OUTPUT="$fixture/out" GITHUB_ENV='' sh lib/cache-restore.sh \
+              --check "$fixture/target" "$key" "$fixture" retired_
+            grep -qx 'cache-hit=false' "$fixture/out"
+            grep -qx 'cache-matched-key=' "$fixture/out"
+            : > "$fixture/out"
+          done
+          test ! -e "$fixture/target"
+
       - name: Create test fixture
         run: |
           mkdir -p /tmp/test-source
@@ -629,10 +645,9 @@ jobs:
             || { echo "Failed save left its staging dir"; exit 1; }
           echo "Failed save (rc=$rc): OK"
 
-      # The "v2:" prefix in these marker assertions is the canonical marker
-      # version from lib/cache-restore.sh (MARKER_VERSION). If that constant
-      # is ever bumped, the literals below must be bumped in lockstep.
-      - name: Restore writes v2 marker
+      # The literal checks compatibility with targets already on disk. The
+      # format is owned by MARKER_FORMAT in lib/cache-common.sh.
+      - name: Restore writes the existing v2 marker format
         run: |
           mkdir -p /tmp/test-marker-src
           echo "marker-test" > /tmp/test-marker-src/data.txt

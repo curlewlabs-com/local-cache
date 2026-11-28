@@ -26,8 +26,8 @@
 # A marker file (.local-cache-restore) in the target directory records
 # which cache key was last restored.  When the marker matches the
 # current key, the restore is skipped entirely - constant-time work.  When it
-# doesn't match (or is missing, e.g. from a v1 hard-link restore), the
-# target is cleaned and re-synced from the local cache.
+# doesn't match or is missing, the target is cleaned and re-synced from the
+# local cache.
 set -eu
 
 script_dir=$(
@@ -148,22 +148,13 @@ entries_dir="${cache_dir}/entries"
 start_time=$(date +%s)
 
 read_entry_key() {
-    entry_path="$1"
-    if [ -f "${entry_path}/${ENTRY_KEY_NAME}" ]; then
-        cat "${entry_path}/${ENTRY_KEY_NAME}"
-        return
-    fi
-
-    # Legacy v2 entries predate ENTRY_KEY_NAME, so the original raw key is not
-    # recoverable for prefix matches. Fall back to the directory name.
-    basename "$entry_path"
+    key_file="$1/${ENTRY_KEY_NAME}"
+    [ -f "$key_file" ] && cat "$key_file"
 }
 
-# Check whether the target already has the expected content from a
-# previous v2 restore.  Returns 0 (true) if the marker matches.
 is_current() {
     marker="${path_to_cache}/${MARKER_NAME}"
-    [ -f "$marker" ] && [ "$(cat "$marker")" = "${MARKER_VERSION}:$1" ]
+    [ -f "$marker" ] && [ "$(cat "$marker")" = "${MARKER_FORMAT}:$1" ]
 }
 
 # Stamp the entry's last-use time so an external LRU sweep can evict by
@@ -174,9 +165,7 @@ is_current() {
 # most-recently-used. Touching a file inside the directory leaves the
 # directory's own mtime untouched (only adding/removing entries changes it),
 # keeping the two signals separate - directory mtime = last write, metadata
-# mtime = last use. Best-effort: a read-only store, or a legacy pre-encoding
-# entry that predates the metadata file, must not fail an otherwise-good
-# restore.
+# mtime = last use. A read-only store must not fail an otherwise-good restore.
 mark_used() {
     entry_meta="$1/${ENTRY_KEY_NAME}"
     [ -f "$entry_meta" ] || return 0
@@ -268,8 +257,7 @@ do_restore() {
     mkdir -p "$path_to_cache"
     copy_tree "$entry_path" "$path_to_cache" "$MARKER_NAME" "$ENTRY_KEY_NAME"
 
-    # Write the v2 marker so future restores with the same key skip.
-    printf '%s:%s' "$MARKER_VERSION" "$matched_key" >"${path_to_cache}/${MARKER_NAME}"
+    printf '%s:%s' "$MARKER_FORMAT" "$matched_key" >"${path_to_cache}/${MARKER_NAME}"
 
     elapsed=$(($(date +%s) - start_time))
     size=$(du -sh "$path_to_cache" 2>/dev/null | cut -f1 || printf '?')
@@ -296,7 +284,6 @@ do_restore() {
 }
 
 encoded_key=$(encode_key "$cache_key")
-legacy_safe_key=$(printf '%s' "$cache_key" | tr -c 'a-zA-Z0-9._-' '_')
 
 if [ "${RUNNER_DEBUG:-}" = "1" ]; then
     printf '::debug::Checking local cache - key: %s, entries-dir: %s\n' "$cache_key" "$entries_dir"
@@ -305,37 +292,30 @@ fi
 # Phase 2: restore the exact entry Phase 1 resolved and is locked on. Re-running
 # the resolution here could land on a DIFFERENT entry (a prefix hit's newest
 # match can change between the phases), which the held cache-save-<matched-key>
-# lock would not cover - reopening the eviction race the lock exists to close. An
-# exact/legacy name carries the requested key; any other name is a prefix hit
-# carrying the entry's own stored key. If the entry was evicted in the Phase 1->2
-# window it is simply gone, so miss cleanly.
+# lock would not cover - reopening the eviction race the lock exists to close.
+# A vanished entry is a miss. Require the key file even for an exact name
+# because a pre-v3 directory can have an encoded-looking name.
 if [ -n "$restore_entry" ]; then
     entry_path="${entries_dir}/${restore_entry}"
-    if [ ! -d "$entry_path" ]; then
+    if [ ! -f "${entry_path}/${ENTRY_KEY_NAME}" ]; then
         emit_miss
-        exit 0
-    fi
-    if [ "$restore_entry" = "$encoded_key" ] || [ "$restore_entry" = "$legacy_safe_key" ]; then
+    elif [ "$restore_entry" = "$encoded_key" ]; then
         do_restore "$entry_path" "$cache_key" "true"
+    elif entry_key=$(read_entry_key "$entry_path"); then
+        do_restore "$entry_path" "$entry_key" "false"
     else
-        do_restore "$entry_path" "$(read_entry_key "$entry_path")" "false"
+        emit_miss
     fi
     exit 0
 fi
 
-# Resolve the matching entry once: exact, then legacy-safe name, then the newest
-# restore-keys prefix match. matched_key is the key the marker and gc lock on -
-# the requested key for an exact/legacy hit, the entry's own stored key for a
-# prefix hit (gc skips legacy entries, which have no stored key).
+# Resolve the matching entry once so the marker and lock use the key of the
+# selected entry, including on a prefix hit.
 matched_name=""
 matched_exact="false"
 matched_key=""
-if [ -d "${entries_dir}/${encoded_key}" ]; then
+if [ -f "${entries_dir}/${encoded_key}/${ENTRY_KEY_NAME}" ]; then
     matched_name="$encoded_key"
-    matched_exact="true"
-    matched_key="$cache_key"
-elif [ -d "${entries_dir}/${legacy_safe_key}" ]; then
-    matched_name="$legacy_safe_key"
     matched_exact="true"
     matched_key="$cache_key"
 elif [ -n "$restore_keys" ]; then
@@ -353,7 +333,7 @@ elif [ -n "$restore_keys" ]; then
             case "$entry_name" in
                 . | .. | .tmp-*) continue ;;
             esac
-            entry_key=$(read_entry_key "${entries_dir}/${entry_name}")
+            entry_key=$(read_entry_key "${entries_dir}/${entry_name}") || continue
             case "$entry_key" in
                 "${prefix}"*)
                     matched_name="$entry_name"
