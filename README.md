@@ -184,9 +184,9 @@ symlinks are kept, hard links between files are not, and local-cache's own
 bookkeeping files are left out. The one difference is that the clone path
 removes those files after copying, so a subdirectory of the saved tree that held
 a file named `.local-cache-key` gets a fresh mtime. The entry layout and the
-marker format are the same on every path, so entries and targets written by any
-of them are interchangeable, and runners on older releases of this action can
-share a store with newer ones.
+marker format are the same on every copy path, so runners can share encoded
+entries across copy methods and releases. Workflows that still read the v1/v2
+layout need separate restore targets from upgraded workflows.
 
 On a store that clones, the size the [`gc` action](#the-gc-action) reports for
 each entry and target is its logical size. An entry and its targets share
@@ -354,10 +354,12 @@ These are a convenience for steps that cannot easily reference action outputs
 
 ## Cache entries from before v3
 
-Restore skips the old v1/v2 layout. Use a fresh restore target for your first
-run after upgrading if an older action may have populated the existing one.
-An old entry as the only match produces a miss, then your install and save
-steps populate a fresh encoded entry.
+Restore skips the old v1/v2 layout. Start with a fresh restore target on each
+runner where an older restore may have populated the existing target. Keep
+upgraded workflows on separate target paths for as long as workflows that
+still read the old layout run on that runner. An old entry as the only match
+produces a miss, then your install and save steps populate a fresh encoded
+entry.
 
 GC skips entries without `.local-cache-key`. To reclaim space, pause jobs that
 share the cache and remove the old directories individually under

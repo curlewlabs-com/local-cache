@@ -155,7 +155,9 @@ read_entry_key() {
     key_bytes=$(cat "$key_file" && printf '.') || return 1
     entry_key=${key_bytes%.}
     [ -n "$entry_key" ] || return 1
+    # Match local-mutex's restriction so the lock key fits on an output line.
     case "$entry_key" in
+        *[[:cntrl:]]*) return 1 ;;
         "${2:-}"*) ;;
         *) return 1 ;;
     esac
@@ -227,8 +229,8 @@ do_restore() {
     matched_key="$2"
     is_exact="$3"
 
-    # If a previous v2 restore left a marker matching this key, the
-    # target already has the right content - skip the copy entirely.
+    # The marker records the key, so workflows using different entry layouts
+    # need separate targets to make a matching marker sufficient here.
     if is_current "$matched_key"; then
         elapsed=$(($(date +%s) - start_time))
         printf '::debug::Target is current (marker matches) - skipping restore\n'

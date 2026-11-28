@@ -108,6 +108,15 @@ jobs:
           expect_miss --check "$fixture/target" unrelated "$fixture" retired_
           expect_miss --check "$fixture/target" occupied-key "$fixture" occupied-
           expect_miss --restore "$encoded" "$fixture/target" occupied-key "$fixture"
+
+          # Older saves could encode keys that the lock handoff cannot carry.
+          control_key=$(printf 'control-key\n.')
+          control_key=${control_key%.}
+          encoded=$(encode_key "$control_key")
+          mkdir "$fixture/entries/$encoded"
+          printf '%s' "$control_key" > "$fixture/entries/$encoded/$ENTRY_KEY_NAME"
+          expect_miss --check "$fixture/target" unrelated "$fixture" control-
+          expect_miss --restore "$encoded" "$fixture/target" unrelated "$fixture"
           test ! -e "$fixture/target"
 
       - name: Create test fixture
