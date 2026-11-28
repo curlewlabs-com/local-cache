@@ -149,7 +149,18 @@ start_time=$(date +%s)
 
 read_entry_key() {
     key_file="$1/${ENTRY_KEY_NAME}"
-    [ -f "$key_file" ] && cat "$key_file"
+    [ -f "$key_file" ] || return 1
+    # A legacy payload can include this filename. Hash the actual key bytes,
+    # with a sentinel so command substitution preserves trailing newlines.
+    key_bytes=$(cat "$key_file" && printf '.') || return 1
+    entry_key=${key_bytes%.}
+    [ -n "$entry_key" ] || return 1
+    case "$entry_key" in
+        "${2:-}"*) ;;
+        *) return 1 ;;
+    esac
+    [ "${1##*/}" = "$(encode_key "$entry_key")" ] || return 1
+    printf '%s' "$entry_key" | cmp -s "$key_file" -
 }
 
 is_current() {
@@ -293,18 +304,16 @@ fi
 # the resolution here could land on a DIFFERENT entry (a prefix hit's newest
 # match can change between the phases), which the held cache-save-<matched-key>
 # lock would not cover - reopening the eviction race the lock exists to close.
-# A vanished entry is a miss. Require the key file even for an exact name
-# because a pre-v3 directory can have an encoded-looking name.
+# A vanished or invalid entry is a miss, even at an exact name: an older
+# directory with that spelling can occupy the same path.
 if [ -n "$restore_entry" ]; then
     entry_path="${entries_dir}/${restore_entry}"
-    if [ ! -f "${entry_path}/${ENTRY_KEY_NAME}" ]; then
+    if [ "$restore_entry" != "${restore_entry##*/}" ] || ! read_entry_key "$entry_path"; then
         emit_miss
-    elif [ "$restore_entry" = "$encoded_key" ]; then
+    elif [ "$entry_key" = "$cache_key" ]; then
         do_restore "$entry_path" "$cache_key" "true"
-    elif entry_key=$(read_entry_key "$entry_path"); then
-        do_restore "$entry_path" "$entry_key" "false"
     else
-        emit_miss
+        do_restore "$entry_path" "$entry_key" "false"
     fi
     exit 0
 fi
@@ -314,7 +323,7 @@ fi
 matched_name=""
 matched_exact="false"
 matched_key=""
-if [ -f "${entries_dir}/${encoded_key}/${ENTRY_KEY_NAME}" ]; then
+if read_entry_key "${entries_dir}/${encoded_key}" && [ "$entry_key" = "$cache_key" ]; then
     matched_name="$encoded_key"
     matched_exact="true"
     matched_key="$cache_key"
@@ -333,14 +342,10 @@ elif [ -n "$restore_keys" ]; then
             case "$entry_name" in
                 . | .. | .tmp-*) continue ;;
             esac
-            entry_key=$(read_entry_key "${entries_dir}/${entry_name}") || continue
-            case "$entry_key" in
-                "${prefix}"*)
-                    matched_name="$entry_name"
-                    matched_key="$entry_key"
-                    break
-                    ;;
-            esac
+            read_entry_key "${entries_dir}/${entry_name}" "$prefix" || continue
+            matched_name="$entry_name"
+            matched_key="$entry_key"
+            break
         done
     done <"$tmpfile"
     rm -f "$tmpfile"

@@ -354,16 +354,19 @@ These are a convenience for steps that cannot easily reference action outputs
 
 ## Cache entries from before v3
 
-Restore skips the old v1/v2 layout. An old entry as the only match produces a
-cache miss, then the install and save steps populate a fresh encoded entry.
+Restore skips the old v1/v2 layout. Use a fresh restore target for your first
+run after upgrading if an older action may have populated the existing one.
+An old entry as the only match produces a miss, then your install and save
+steps populate a fresh encoded entry.
 
 GC skips entries without `.local-cache-key`. To reclaim space, pause jobs that
 share the cache and remove the old directories individually under
 `cache-dir/entries/`. Pre-v3 names are sanitized keys and lack that file.
-Current entries have a `k-` name followed by 64 lowercase hexadecimal digits
-and contain `.local-cache-key`. Verify an encoded-looking name before deleting
-it. If a confirmed old directory occupies the encoded name needed by save,
-remove that directory before retrying save.
+Restore recognizes an encoded entry by its `k-` name followed by the
+SHA-256 of the raw key stored in `.local-cache-key`. A legacy payload can
+contain a file with that name, so check the directory and key together before
+deleting it. If a confirmed old directory occupies the encoded name needed
+by save, remove that directory before retrying save.
 
 ## When not to use this
 

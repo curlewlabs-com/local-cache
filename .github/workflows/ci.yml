@@ -83,20 +83,31 @@ jobs:
             || (echo "Expected path to not exist on cold-start miss" && exit 1)
           echo "Cold start restore: OK"
 
-      - name: Restore skips cache entries without stored keys
+      - name: Restore skips cache entries outside the encoded layout
         run: |
           . lib/cache-common.sh
           fixture=$(mktemp -d /tmp/pre-v3-cache.XXXXXX)
           trap 'rm -rf -- "${fixture:?}"' EXIT
           encoded=$(encode_key occupied-key)
           mkdir -p "$fixture/entries/retired_key" "$fixture/entries/$encoded"
-          for key in retired/key unrelated occupied-key; do
-            GITHUB_OUTPUT="$fixture/out" GITHUB_ENV='' sh lib/cache-restore.sh \
-              --check "$fixture/target" "$key" "$fixture" retired_
+          expect_miss() {
+            GITHUB_OUTPUT="$fixture/out" GITHUB_ENV='' sh lib/cache-restore.sh "$@"
             grep -qx 'cache-hit=false' "$fixture/out"
             grep -qx 'cache-matched-key=' "$fixture/out"
             : > "$fixture/out"
+          }
+          for key in retired/key unrelated occupied-key; do
+            expect_miss --check "$fixture/target" "$key" "$fixture" retired_
           done
+          expect_miss --restore "$encoded" "$fixture/target" occupied-key "$fixture"
+
+          # Legacy payload files can have the metadata name. Neither phase
+          # should accept keys that do not encode to the directory name.
+          printf 'retired_key' > "$fixture/entries/retired_key/$ENTRY_KEY_NAME"
+          printf 'occupied-key\n' > "$fixture/entries/$encoded/$ENTRY_KEY_NAME"
+          expect_miss --check "$fixture/target" unrelated "$fixture" retired_
+          expect_miss --check "$fixture/target" occupied-key "$fixture" occupied-
+          expect_miss --restore "$encoded" "$fixture/target" occupied-key "$fixture"
           test ! -e "$fixture/target"
 
       - name: Create test fixture
