@@ -147,6 +147,16 @@ fi
 entries_dir="${cache_dir}/entries"
 start_time=$(date +%s)
 
+matches_exact_key() {
+    case "$cache_key" in
+        *[[:cntrl:]]*) return 1 ;;
+    esac
+    key_file="$1/${ENTRY_KEY_NAME}"
+    # Save writes the raw bytes. Comparing streams lets cmp stop at the
+    # requested key's end even when this path holds a legacy payload file.
+    [ -f "$key_file" ] && printf '%s' "$cache_key" | cmp -s - "$key_file"
+}
+
 read_entry_key() {
     key_file="$1/${ENTRY_KEY_NAME}"
     [ -f "$key_file" ] || return 1
@@ -310,12 +320,16 @@ fi
 # directory with that spelling can occupy the same path.
 if [ -n "$restore_entry" ]; then
     entry_path="${entries_dir}/${restore_entry}"
-    if [ "$restore_entry" != "${restore_entry##*/}" ] || ! read_entry_key "$entry_path"; then
-        emit_miss
-    elif [ "$entry_key" = "$cache_key" ]; then
-        do_restore "$entry_path" "$cache_key" "true"
-    else
+    if [ "$restore_entry" = "$encoded_key" ]; then
+        if matches_exact_key "$entry_path"; then
+            do_restore "$entry_path" "$cache_key" "true"
+        else
+            emit_miss
+        fi
+    elif [ "$restore_entry" = "${restore_entry##*/}" ] && read_entry_key "$entry_path"; then
         do_restore "$entry_path" "$entry_key" "false"
+    else
+        emit_miss
     fi
     exit 0
 fi
@@ -325,7 +339,7 @@ fi
 matched_name=""
 matched_exact="false"
 matched_key=""
-if read_entry_key "${entries_dir}/${encoded_key}" && [ "$entry_key" = "$cache_key" ]; then
+if matches_exact_key "${entries_dir}/${encoded_key}"; then
     matched_name="$encoded_key"
     matched_exact="true"
     matched_key="$cache_key"
@@ -342,7 +356,7 @@ elif [ -n "$restore_keys" ]; then
         # shellcheck disable=SC2012,SC2015
         for entry_name in $(cd "${entries_dir}" 2>/dev/null && ls -dt -- * 2>/dev/null || true); do
             case "$entry_name" in
-                . | .. | .tmp-*) continue ;;
+                "$encoded_key" | . | .. | .tmp-*) continue ;;
             esac
             read_entry_key "${entries_dir}/${entry_name}" "$prefix" || continue
             matched_name="$entry_name"

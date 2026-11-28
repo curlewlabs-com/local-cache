@@ -117,7 +117,47 @@ jobs:
           printf '%s' "$control_key" > "$fixture/entries/$encoded/$ENTRY_KEY_NAME"
           expect_miss --check "$fixture/target" unrelated "$fixture" control-
           expect_miss --restore "$encoded" "$fixture/target" unrelated "$fixture"
+
+          # A large payload at the exact path must miss in both phases,
+          # including when the requested key also qualifies as a prefix.
+          encoded=$(encode_key oversized-key)
+          mkdir "$fixture/entries/$encoded"
+          {
+            printf 'oversized-key'
+            dd if=/dev/zero bs=1048576 count=64 2>/dev/null | tr '\000' x
+          } > "$fixture/entries/$encoded/$ENTRY_KEY_NAME"
+          (
+            if [ "$RUNNER_OS" = Linux ]; then ulimit -v 65536; fi
+            expect_miss --check "$fixture/target" oversized-key "$fixture" oversized-
+            expect_miss --restore "$encoded" "$fixture/target" oversized-key "$fixture"
+          )
           test ! -e "$fixture/target"
+
+      - name: Restore keeps large exact keys readable
+        run: |
+          . lib/cache-common.sh
+          fixture=$(mktemp -d /tmp/large-cache-key.XXXXXX)
+          trap 'rm -rf -- "${fixture:?}"' EXIT
+          mkdir "$fixture/source"
+          printf 'payload\n' > "$fixture/source/data.txt"
+          lengths=32768
+          # A Linux exec argument can be smaller than the larger Mac case.
+          if [ "$RUNNER_OS" = macOS ]; then lengths="$lengths 131072"; fi
+          export GITHUB_OUTPUT="$fixture/out" GITHUB_ENV=''
+          for length in $lengths; do
+            key=$(dd if=/dev/zero bs="$length" count=1 2>/dev/null | tr '\000' k)
+            test "${#key}" -eq "$length"
+            encoded=$(encode_key "$key")
+            target="$fixture/target-$length"
+            sh lib/cache-save.sh "$fixture/source" "$key" "$fixture" >/dev/null
+            : > "$GITHUB_OUTPUT"
+            sh lib/cache-restore.sh --check "$target" "$key" "$fixture" >/dev/null
+            grep -Fqx "matched-name=$encoded" "$GITHUB_OUTPUT"
+            : > "$GITHUB_OUTPUT"
+            sh lib/cache-restore.sh --restore "$encoded" "$target" "$key" "$fixture" >/dev/null
+            grep -qx 'cache-hit=true' "$GITHUB_OUTPUT"
+            cmp "$fixture/source/data.txt" "$target/data.txt"
+          done
 
       - name: Create test fixture
         run: |

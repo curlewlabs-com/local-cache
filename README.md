@@ -399,7 +399,8 @@ used"_, independent of the entry directory's mtime, which answers _"when was
 this entry last written"_ (and is what prefix/`restore-keys` resolution sorts
 on). The two never interfere: reads move the former, writes move the latter.
 
-That makes a least-recently-used sweep safe to run on a schedule:
+Run this manual least-recently-used sweep only while jobs sharing the store
+are paused, and use the GC action for scheduled eviction.
 
 ```sh
 # Remove entries not used in the last 30 days.
