@@ -101,13 +101,25 @@ jobs:
           done
           expect_miss --restore "$encoded" "$fixture/target" occupied-key "$fixture"
 
-          # Legacy payload files can have the metadata name. Neither phase
-          # should accept keys that do not encode to the directory name.
-          printf 'retired_key' > "$fixture/entries/retired_key/$ENTRY_KEY_NAME"
+          # Exact matches compare the bytes saved on disk, including a
+          # trailing newline that would change the stored key.
           printf 'occupied-key\n' > "$fixture/entries/$encoded/$ENTRY_KEY_NAME"
-          expect_miss --check "$fixture/target" unrelated "$fixture" retired_
           expect_miss --check "$fixture/target" occupied-key "$fixture" occupied-
           expect_miss --restore "$encoded" "$fixture/target" occupied-key "$fixture"
+
+          # A printable payload can match a prefix even though its key maps
+          # to a different directory.
+          printf 'retired_key' > "$fixture/entries/retired_key/$ENTRY_KEY_NAME"
+          printf 'occupied-other' > "$fixture/entries/$encoded/$ENTRY_KEY_NAME"
+          expect_miss --check "$fixture/target" unrelated "$fixture" retired_
+          expect_miss --check "$fixture/target" unrelated "$fixture" occupied-
+          expect_miss --restore "$encoded" "$fixture/target" unrelated "$fixture"
+
+          # A shell can lose an embedded NUL while reading the stored key.
+          # Compare the original bytes even if the decoded key hashes correctly.
+          printf 'occupied\000-key' > "$fixture/entries/$encoded/$ENTRY_KEY_NAME"
+          expect_miss --check "$fixture/target" unrelated "$fixture" occupied-
+          expect_miss --restore "$encoded" "$fixture/target" unrelated "$fixture"
 
           # Older saves could encode keys that the lock handoff cannot carry.
           control_key=$(printf 'control-key\n.')
