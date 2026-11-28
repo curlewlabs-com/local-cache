@@ -86,12 +86,10 @@ copied to the target path - cloned where the filesystem supports reflinks,
 (`.local-cache-restore`) in the target records which key was last restored:
 
 - **Marker matches the matched entry** -> restore is skipped entirely
-  (constant-time work). For prefix matches, "matched entry" is the resolved
-  cache key for newly saved entries, and the legacy directory name when
-  restoring an older pre-encoding entry.
+  (constant-time work). For prefix matches, the marker uses the resolved
+  entry's raw key.
 - **Marker missing or different key** -> target is cleaned and re-synced from
   cache
-- **No marker (v1 upgrade)** -> treated as stale, cleaned and re-synced
 
 **Two-phase restore:** The restore step runs in two phases. Phase 1 checks the
 marker under a per-_target_ lock - keyed by the restore path, not the cache
@@ -186,9 +184,9 @@ symlinks are kept, hard links between files are not, and local-cache's own
 bookkeeping files are left out. The one difference is that the clone path
 removes those files after copying, so a subdirectory of the saved tree that held
 a file named `.local-cache-key` gets a fresh mtime. The entry layout and the
-marker format are the same on every path, so entries and targets written by any
-of them are interchangeable, and runners on older releases of this action can
-share a store with newer ones.
+marker format are the same on every copy path, so runners can share encoded
+entries across copy methods and releases. Workflows that still read the v1/v2
+layout need separate restore targets from upgraded workflows.
 
 On a store that clones, the size the [`gc` action](#the-gc-action) reports for
 each entry and target is its logical size. An entry and its targets share
@@ -328,10 +326,10 @@ on its metadata file, not the directory, so reads never reorder this selection
 
 ## Outputs
 
-| Output              | Description                                                                                                                                                                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cache-hit`         | `true` if an exact key match was found                                                                                                                                                                                                            |
-| `cache-matched-key` | Key that was actually restored (empty on miss). For exact hits this is always the original raw key; for prefix hits it is the original raw key for newly saved entries, and the legacy directory name when restoring an older pre-encoding entry. |
+| Output              | Description                                                                    |
+| ------------------- | ------------------------------------------------------------------------------ |
+| `cache-hit`         | `true` if an exact key match was found                                         |
+| `cache-matched-key` | The raw key of the restored entry for exact and prefix matches (empty on miss) |
 
 ### Environment variables
 
@@ -354,37 +352,23 @@ These are a convenience for steps that cannot easily reference action outputs
 | `key`       | Yes      | Cache key                   |
 | `cache-dir` | Yes      | Must match the restore step |
 
-## Upgrading from v2
+## Cache entries from before v3
 
-Change `@v2` to `@v3` in your workflow files.
+Restore skips the old v1/v2 layout. Start with a fresh restore target on each
+runner where an older restore may have populated the existing target. Keep
+upgraded workflows on separate target paths for as long as workflows that
+still read the old layout run on that runner. An old entry as the only match
+produces a miss, then your install and save steps populate a fresh encoded
+entry.
 
-v3 features a collision-safe encoded on-disk cache layout. Existing exact-key
-entries from v2 and v1 remain fully readable, while newly saved entries use the
-safe encoded format. Your action workflows need no code changes other than
-bumping the tag; the underlying cache storage migration is transparent.
-
-## Upgrading from v1
-
-Change `@v1` to `@v3` in your workflow files. No other changes needed.
-
-On the first restore after upgrading, the target directory is cleaned and
-re-synced (since v1 left hard-linked files with no marker). After that,
-restores with the same key are skipped entirely.
-
-**Purge bloated v1 entries after upgrading.** v1 did not clean the target
-before restoring, so tools that install new versions alongside old ones (e.g.
-Flutter) caused the save step to capture every version ever installed. After
-upgrading, delete the old entries so the next save creates a clean one:
-
-```sh
-rm -rf /path/to/cache-dir/entries/* /path/to/cache-dir/entries/.tmp-*
-```
-
-The second glob sweeps any orphan staging directories left behind by crashed
-saves (see the Limitations section below). The default shell glob `*` does not
-match dotfiles, so both patterns are needed. This forces a one-time cache miss
-and re-download. Future entries will be clean because v2's restore starts from
-an empty target.
+GC skips entries without `.local-cache-key`. To reclaim space, pause jobs that
+share the cache and remove the old directories individually under
+`cache-dir/entries/`. Pre-v3 names are sanitized keys and lack that file.
+Restore recognizes an encoded entry by its `k-` name followed by the
+SHA-256 of the raw key stored in `.local-cache-key`. A legacy payload can
+contain a file with that name, so check the directory and key together before
+deleting it. If a confirmed old directory occupies the encoded name needed
+by save, remove that directory before retrying save.
 
 ## When not to use this
 
@@ -415,7 +399,8 @@ used"_, independent of the entry directory's mtime, which answers _"when was
 this entry last written"_ (and is what prefix/`restore-keys` resolution sorts
 on). The two never interfere: reads move the former, writes move the latter.
 
-That makes a least-recently-used sweep safe to run on a schedule:
+Run this manual least-recently-used sweep only while jobs sharing the store
+are paused, and use the GC action for scheduled eviction.
 
 ```sh
 # Remove entries not used in the last 30 days.
@@ -430,10 +415,9 @@ for meta in /path/to/cache-dir/entries/*/.local-cache-key; do
 done
 ```
 
-Tune the window to your disk budget and bump cadence. Entries written by an
-older version that predate the metadata file are skipped by the loop above;
-clear those with a one-time `rm -rf cache-dir/entries/*` after upgrading, which
-forces a clean re-download on next use. This manual loop reclaims _entries_
+Tune the window to your disk budget and bump cadence. See
+[Cache entries from before v3](#cache-entries-from-before-v3) for entries that
+predate the metadata file. This manual loop reclaims _entries_
 only - not the per-runner restore-target copies or their records in the
 parallel `targets/` tree; the [`gc` action](#the-gc-action) below reclaims
 both, under the save/restore locks.
