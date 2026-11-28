@@ -101,6 +101,12 @@ jobs:
           done
           expect_miss --restore "$encoded" "$fixture/target" occupied-key "$fixture"
 
+          # Exact matches compare the bytes saved on disk, including a
+          # trailing newline that would change the stored key.
+          printf 'occupied-key\n' > "$fixture/entries/$encoded/$ENTRY_KEY_NAME"
+          expect_miss --check "$fixture/target" occupied-key "$fixture" occupied-
+          expect_miss --restore "$encoded" "$fixture/target" occupied-key "$fixture"
+
           # A printable payload can match a prefix even though its key maps
           # to a different directory.
           printf 'retired_key' > "$fixture/entries/retired_key/$ENTRY_KEY_NAME"
