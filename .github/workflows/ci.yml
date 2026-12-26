@@ -521,7 +521,7 @@ jobs:
           set -e
           [ "$rc" = "2" ] \
             || (echo "Expected exit 2 for root path, got $rc. Output: $out" && exit 1)
-          echo "$out" | grep -q 'system root' \
+          grep -q 'system root' <<< "$out" \
             || (echo "Expected 'system root' in error, got: $out" && exit 1)
           echo "Reject /: OK"
 
@@ -553,7 +553,7 @@ jobs:
           set -e
           [ "$rc" = "2" ] \
             || (echo "Expected exit 2 for relative path, got $rc. Output: $out" && exit 1)
-          echo "$out" | grep -q 'must be absolute' \
+          grep -q 'must be absolute' <<< "$out" \
             || (echo "Expected 'must be absolute' in error, got: $out" && exit 1)
           echo "Reject relative: OK"
 
@@ -579,7 +579,7 @@ jobs:
           set -e
           [ "$rc" = "2" ] \
             || (echo "Expected exit 2 for HOME path, got $rc. Output: $out" && exit 1)
-          echo "$out" | grep -q 'HOME' \
+          grep -q 'HOME' <<< "$out" \
             || (echo "Expected HOME in error, got: $out" && exit 1)
           echo "Reject \$HOME: OK"
 
@@ -591,7 +591,7 @@ jobs:
           set -e
           [ "$rc" = "2" ] \
             || (echo "Expected exit 2 for parent of HOME, got $rc. Output: $out" && exit 1)
-          echo "$out" | grep -q 'HOME' \
+          grep -q 'HOME' <<< "$out" \
             || (echo "Expected HOME in error, got: $out" && exit 1)
           echo "Reject parent of \$HOME: OK"
 
@@ -607,7 +607,7 @@ jobs:
           set -e
           [ "$rc" = "2" ] \
             || (echo "Expected exit 2 for GITHUB_WORKSPACE path, got $rc. Output: $out" && exit 1)
-          echo "$out" | grep -q 'GITHUB_WORKSPACE' \
+          grep -q 'GITHUB_WORKSPACE' <<< "$out" \
             || (echo "Expected GITHUB_WORKSPACE in error, got: $out" && exit 1)
           echo "Reject \$GITHUB_WORKSPACE: OK"
 
@@ -619,7 +619,7 @@ jobs:
           set -e
           [ "$rc" = "2" ] \
             || (echo "Expected exit 2 for parent of RUNNER_WORKSPACE, got $rc. Output: $out" && exit 1)
-          echo "$out" | grep -q 'RUNNER_WORKSPACE' \
+          grep -q 'RUNNER_WORKSPACE' <<< "$out" \
             || (echo "Expected RUNNER_WORKSPACE in error, got: $out" && exit 1)
           echo "Reject parent of \$RUNNER_WORKSPACE: OK"
 
@@ -635,7 +635,7 @@ jobs:
           set -e
           [ "$rc" = "0" ] \
             || (echo "Expected exit 0 for safe sibling path, got $rc. Output: $out" && exit 1)
-          echo "$out" | grep -q 'Cache miss' \
+          grep -q 'Cache miss' <<< "$out" \
             || (echo "Expected 'Cache miss' in output, got: $out" && exit 1)
           echo "Accept safe sibling: OK"
 
@@ -1224,9 +1224,9 @@ jobs:
             set -e
             [ "$rc" = "1" ] \
               || (echo "${script}: expected exit 1 for missing args, got $rc. Output: $out" && exit 1)
-            echo "$out" | grep -q 'must not be empty' \
+            grep -q 'must not be empty' <<< "$out" \
               || (echo "${script}: expected 'must not be empty' error, got: $out" && exit 1)
-            if echo "$out" | grep -qi 'unbound variable'; then
+            if grep -qi 'unbound variable' <<< "$out"; then
               echo "${script}: set -u leaked an 'unbound variable' abort instead of the friendly error" && exit 1
             fi
             echo "${script}: missing-arg guard OK"
@@ -1475,7 +1475,7 @@ jobs:
           set -e
           [ "$rc" -eq 1 ] \
             || (echo "expected exit 1 without LOCAL_MUTEX_CLI, got $rc. Output: $out" && exit 1)
-          echo "$out" | grep -q 'LOCAL_MUTEX_CLI' \
+          grep -q 'LOCAL_MUTEX_CLI' <<< "$out" \
             || (echo "expected a LOCAL_MUTEX_CLI error, got: $out" && exit 1)
           echo "GC no-lock-CLI refusal: OK"
 
